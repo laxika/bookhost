@@ -1,0 +1,52 @@
+spring:
+  application:
+    name: bookhost
+  ai:
+    mcp:
+      server:
+        name: bookhost
+        version: 1.0.0
+        type: SYNC
+        # Stateless streamable HTTP: no sessions, so clients keep working across server restarts.
+        protocol: STATELESS
+        streamable-http:
+          mcp-endpoint: /mcp
+        instructions: >
+          Bookhost is a full-text search engine over the user's personal library of PDF books (potentially
+          100,000 books). Use it for research: find which books discuss a topic, read the relevant passages
+          and cite them by book title and page number. Typical workflow: list_matching_books or search_library
+          to find sources, search_in_book to follow a topic through one book, read_pages to read the context
+          around a hit before quoting. Search is lexical (exact words, no synonyms or stemming), so try
+          spelling variants, word forms, translations and related names. Include pdfUrl links when you
+          cite, so the user can open the PDF at that page.
+
+server:
+  port: 8080
+
+bookhost:
+  # Base URL used in the PDF links handed to MCP clients. Set it if you reach the server by another host name.
+  public-url: http://localhost:${server.port}
+  library:
+    # Folders scanned recursively for PDF files. Override on the command line, e.g.
+    #   --bookhost.library.folders=D:/Books,E:/Papers
+    folders: []
+  index:
+    # Where the Lucene index lives. Plan for roughly 30-60% of the extracted text size.
+    path: data/index
+    ram-buffer-mb: 256
+  indexing:
+    # Parallel PDF extraction threads; 0 = number of CPU cores.
+    threads: 0
+    scan-on-startup: true
+    # Commit (and make newly indexed books searchable) after this many books.
+    commit-every: 200
+    # Optional periodic rescan, Spring cron format (sec min hour day month weekday). "-" disables it.
+    rescan-cron: "-"
+
+logging:
+  level:
+    # PDFBox is very chatty about malformed fonts and PDFs; those are expected in a large library.
+    org.apache.pdfbox: ERROR
+    org.apache.fontbox: ERROR
+    # Only tools are provided; silence the "no resource/prompt methods found" startup warnings.
+    org.springframework.ai.mcp.annotation.provider: ERROR

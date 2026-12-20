@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookhost</title>
+<style>
+  :root {
+    --paper: #EDF0EE;
+    --ink: #1E2A48;
+    --slate: #5F6A7D;
+    --rule: #C9D0D3;
+    --mark: #F3DD6A;
+    --error: #9B2C2C;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); }
+  body { margin: 0; font-family: var(--serif); font-size: 1.0625rem; line-height: 1.6; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+  .page { max-width: 50rem; margin: 0 auto; padding: 2.5rem 1.5rem 5rem; }
+
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  .wordmark { font-size: 1.25rem; font-weight: 600; letter-spacing: .01em; margin: 0; }
+  .status { font-family: var(--sans); font-size: .8125rem; color: var(--slate); display: flex; gap: .75rem; align-items: baseline; }
+  .status button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+  form { margin: 3rem 0 .5rem; }
+  .query { display: flex; align-items: flex-end; gap: 1rem; border-bottom: 2px solid var(--ink); }
+  .query input {
+    flex: 1; min-width: 0; font-family: var(--serif); font-size: clamp(1.5rem, 4vw, 2.25rem); color: var(--ink);
+    background: transparent; border: 0; padding: .25rem 0 .35rem; outline: none;
+  }
+  .query input::-webkit-search-cancel-button { display: none; }
+  .query input::placeholder { color: var(--slate); opacity: .55; }
+  .query button {
+    font-family: var(--sans); font-size: .9375rem; font-weight: 600; color: var(--paper); background: var(--ink);
+    border: 0; padding: .5rem 1.1rem; margin-bottom: .55rem; border-radius: 3px; cursor: pointer;
+  }
+  .hint { font-family: var(--sans); font-size: .8125rem; color: var(--slate); margin: .5rem 0 0; }
+  .hint code { font-family: inherit; color: var(--ink); background: rgba(30,42,72,.07); padding: 0 .25rem; border-radius: 2px; }
+
+  .summary { font-family: var(--sans); font-size: .875rem; color: var(--slate); margin: 2.5rem 0 0; }
+  .message { margin: 3rem 0; }
+  .message.error { color: var(--error); }
+  .examples { list-style: none; padding: 0; margin: 1rem 0 0; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+  .examples a { font-style: italic; }
+
+  .book { padding: 2rem 0 1.5rem; border-bottom: 1px solid var(--rule); }
+  .book h2 { font-size: 1.375rem; font-weight: 600; line-height: 1.3; margin: 0; overflow-wrap: anywhere; }
+  .book h2 a { text-decoration: none; }
+  .book h2 a:hover { text-decoration: underline; }
+  .meta { font-family: var(--sans); font-size: .8125rem; color: var(--slate); margin: .3rem 0 1rem; }
+  .meta a { color: var(--ink); }
+
+  .hit { display: grid; grid-template-columns: 4.5rem 1fr; column-gap: 1rem; margin-top: 1rem; }
+  .pageno {
+    font-variant-numeric: oldstyle-nums; font-size: 1.75rem; line-height: 1.1; text-align: right;
+    text-decoration: none; color: var(--slate); padding-top: .1rem;
+  }
+  .pageno:hover { color: var(--ink); }
+  .passages p { margin: 0 0 .75rem; max-width: 40rem; }
+  mark { background: linear-gradient(transparent 12%, var(--mark) 12%, var(--mark) 88%, transparent 88%); color: inherit; padding: 0 .08em; }
+  .toggle { font-family: var(--sans); font-size: .8125rem; color: var(--slate); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .fulltext { white-space: pre-wrap; font-size: 1rem; color: var(--ink); border-left: 2px solid var(--rule); padding-left: 1rem; margin: .5rem 0 .75rem; max-width: 40rem; }
+  .fulltext[hidden] { display: none; }
+  .more { font-family: var(--sans); font-size: .8125rem; color: var(--slate); margin: 1rem 0 0 5.5rem; }
+
+  nav.pager { display: flex; justify-content: space-between; margin-top: 2rem; font-family: var(--sans); font-size: .9375rem; }
+  nav.pager button { font: inherit; color: var(--ink); background: none; border: 1px solid var(--ink); border-radius: 3px; padding: .4rem .9rem; cursor: pointer; }
+  nav.pager button:disabled { visibility: hidden; }
+
+  @media (max-width: 34rem) {
+    .hit { grid-template-columns: 2.75rem 1fr; column-gap: .75rem; }
+    .pageno { font-size: 1.35rem; }
+    .more { margin-left: 3.5rem; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1 class="wordmark">Bookhost</h1>
+    <div class="status" aria-live="polite">
+      <span id="status">Loading index status</span>
+      <button type="button" id="rescan">Rescan library</button>
+    </div>
+  </header>
+
+  <form id="search" role="search">
+    <label class="query">
+      <input id="q" aria-label="Search the library" name="q" type="search" placeholder="Search every page of every book" autocomplete="off" autofocus>
+      <button type="submit">Search</button>
+    </label>
+    <p class="hint">Use <code>"exact phrase"</code>, <code>"julius caesar"~5</code> for nearby words, <code>caesar AND NOT pompey</code>, <code>legion*</code>, or <code>title:plutarch</code>. All words must match by default.</p>
+  </form>
+
+  <main id="results"></main>
+</div>
+
+<script>
+const PAGE_SIZE = 20;
+const results = document.getElementById('results');
+const input = document.getElementById('q');
+let current = { q: '', offset: 0 };
+
+const el = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) node.append(c);
+  return node;
+};
+
+function highlighted(snippet) {
+  const p = el('p');
+  let pos = 0;
+  for (const r of snippet.highlights) {
+    p.append(snippet.text.slice(pos, r.start), el('mark', {}, snippet.text.slice(r.start, r.end)));
+    pos = r.end;
+  }
+  p.append(snippet.text.slice(pos));
+  return p;
+}
+
+const show = (...nodes) => results.replaceChildren(...nodes.flat(Infinity).filter(n => n != null));
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const fileUrl = (id, page) => `/api/books/${encodeURIComponent(id)}/file${page ? '#page=' + page : ''}`;
+
+function renderEmpty() {
+  const examples = ['"julius caesar"', 'rubicon AND legion', '"veni vidi vici"', 'gallia~1'];
+  show(el('div', { class: 'message' },
+    el('p', {}, 'Type a word, a name or a phrase. Results list every book that contains it, with the matching pages and paragraphs.'),
+    el('ul', { class: 'examples' }, examples.map(q =>
+      el('li', {}, el('a', { href: '?q=' + encodeURIComponent(q), onclick: e => { e.preventDefault(); go(q, 0); } }, q))))));
+}
+
+function renderBook(hit) {
+  const b = hit.book;
+  const name = b.fileName || b.bookId;
+  const details = [b.author, b.title && b.title !== name ? b.title : null].filter(Boolean).join(', ');
+  const shown = hit.pages.length;
+  return el('article', { class: 'book' },
+    el('h2', {}, el('a', { href: fileUrl(b.bookId), target: '_blank', rel: 'noopener' }, name)),
+    el('p', { class: 'meta' }, `${details ? details + '. ' : ''}${plural(hit.matchingPages, 'matching page')} of ${b.pageCount.toLocaleString()}. `,
+      el('a', { href: fileUrl(b.bookId), target: '_blank', rel: 'noopener' }, 'Open PDF'),
+      ' or click a page number to open it at that page.'),
+    hit.pages.map(page => renderPage(b.bookId, page)),
+    hit.matchingPages > shown ? el('p', { class: 'more' }, `Showing the ${shown} best matching pages.`) : null);
+}
+
+function renderPage(bookId, page) {
+  const full = el('div', { class: 'fulltext', hidden: '' });
+  const toggle = el('button', { type: 'button', class: 'toggle', 'aria-expanded': 'false', onclick: async () => {
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    if (!open && !full.textContent) {
+      toggle.textContent = 'Loading page text';
+      const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/pages/${page.page}`);
+      full.textContent = res.ok ? (await res.json()).text || 'This page has no text.' : 'The page text could not be loaded.';
+    }
+    full.hidden = open;
+    toggle.setAttribute('aria-expanded', String(!open));
+    toggle.textContent = open ? 'Show whole page' : 'Hide whole page';
+  } }, 'Show whole page');
+  return el('div', { class: 'hit' },
+    el('a', { class: 'pageno', href: fileUrl(bookId, page.page), target: '_blank', rel: 'noopener', title: `Open the PDF at page ${page.page}` }, String(page.page)),
+    el('div', { class: 'passages' }, page.snippets.map(highlighted), full, toggle));
+}
+
+async function search(q, offset) {
+  show(el('p', { class: 'summary' }, 'Searching'));
+  const params = new URLSearchParams({ q, offset, limit: PAGE_SIZE, pagesPerBook: 5, snippetsPerPage: 3 });
+  const res = await fetch('/api/search?' + params);
+  const body = await res.json();
+  if (!res.ok) {
+    show(el('p', { class: 'message error' }, body.detail || 'The search failed. Check the query syntax and try again.'));
+    return;
+  }
+  if (body.totalBooks === 0) {
+    show(el('p', { class: 'message' }, `No book contains ${q}. Try fewer words, a wildcard like legion*, or a fuzzy match like caesar~1.`));
+    return;
+  }
+  const from = offset + 1, to = offset + body.books.length;
+  show(
+    el('p', { class: 'summary' }, `${plural(body.totalBooks, 'book')} with ${plural(body.totalPages, 'matching page')}. Showing books ${from} to ${to}, found in ${body.tookMs} ms.`),
+    body.books.map(renderBook),
+    el('nav', { class: 'pager', 'aria-label': 'Result pages' },
+      el('button', { type: 'button', onclick: () => go(q, Math.max(0, offset - PAGE_SIZE)), ...(offset === 0 ? { disabled: '' } : {}) }, `Previous ${PAGE_SIZE} books`),
+      el('button', { type: 'button', onclick: () => go(q, offset + PAGE_SIZE), ...(to >= body.totalBooks ? { disabled: '' } : {}) }, `Next ${PAGE_SIZE} books`)));
+}
+
+function go(q, offset, push = true) {
+  current = { q, offset };
+  input.value = q;
+  const url = q ? `?q=${encodeURIComponent(q)}${offset ? '&offset=' + offset : ''}` : location.pathname;
+  if (push) history.pushState(current, '', url);
+  if (q) { search(q, offset); window.scrollTo({ top: 0 }); } else renderEmpty();
+}
+
+function fromUrl(push) {
+  const p = new URLSearchParams(location.search);
+  go(p.get('q') || '', parseInt(p.get('offset') || '0', 10), push);
+}
+
+document.getElementById('search').addEventListener('submit', e => { e.preventDefault(); go(input.value.trim(), 0); });
+window.addEventListener('popstate', () => fromUrl(false));
+
+let statusTimer;
+async function refreshStatus() {
+  clearTimeout(statusTimer);
+  try {
+    const s = await (await fetch('/api/index/status')).json();
+    const text = s.scanning
+      ? `Indexing: ${s.processed.toLocaleString()} of ${s.toIndex.toLocaleString()} new or changed books`
+      : `${plural(s.booksInIndex, 'book')}, ${plural(s.pagesInIndex, 'page')} indexed`;
+    document.getElementById('status').textContent = text;
+    document.getElementById('rescan').hidden = s.scanning;
+    statusTimer = setTimeout(refreshStatus, s.scanning ? 2000 : 30000);
+  } catch {
+    document.getElementById('status').textContent = 'The server is not responding';
+    statusTimer = setTimeout(refreshStatus, 10000);
+  }
+}
+document.getElementById('rescan').addEventListener('click', async () => {
+  await fetch('/api/index/scan', { method: 'POST' });
+  refreshStatus();
+});
+
+refreshStatus();
+fromUrl(false);
+</script>
+</body>
+</html>
