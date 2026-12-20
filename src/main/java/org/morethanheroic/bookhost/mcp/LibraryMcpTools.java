@@ -163,7 +163,7 @@ public class LibraryMcpTools {
     public StatusResult libraryStatus() {
         IndexStatus status = indexer.status();
         return new StatusResult(status.booksInIndex(), status.pagesInIndex(), status.scanning(),
-                status.scanning() ? status.processed() + " of " + status.toIndex() + " new or changed books processed" : null,
+                status.scanning() ? status.processed() + " of " + status.toIndex() + " new or changed files processed" : null,
                 status.libraryFolders());
     }
 

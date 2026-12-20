@@ -193,10 +193,17 @@ public class SearchService {
         });
     }
 
+    /**
+     * Books, and archives, with the given status.
+     */
     public List<BookInfo> booksWithStatus(String status, int limit) {
         return index.withSearcher(searcher -> {
+            Query bookOrArchive = new BooleanQuery.Builder()
+                    .add(BOOK_FILTER, BooleanClause.Occur.SHOULD)
+                    .add(new TermQuery(new Term(IndexFields.TYPE, IndexFields.TYPE_ARCHIVE)), BooleanClause.Occur.SHOULD)
+                    .build();
             Query query = new BooleanQuery.Builder()
-                    .add(BOOK_FILTER, BooleanClause.Occur.FILTER)
+                    .add(bookOrArchive, BooleanClause.Occur.FILTER)
                     .add(new TermQuery(new Term(IndexFields.STATUS, status)), BooleanClause.Occur.FILTER)
                     .build();
             TopDocs top = searcher.search(query, limit);
@@ -283,12 +290,15 @@ public class SearchService {
     }
 
     private static BookInfo toBookInfo(Document doc) {
+        List<String> entries = List.of(doc.getValues(IndexFields.ENTRY));
         return new BookInfo(
                 doc.get(IndexFields.BOOK_ID),
                 doc.get(IndexFields.FILE_NAME),
                 doc.get(IndexFields.TITLE),
                 doc.get(IndexFields.AUTHOR),
                 doc.get(IndexFields.PATH),
+                entries.isEmpty() ? null : doc.get(IndexFields.SOURCE_FILE),
+                entries,
                 doc.getField(IndexFields.PAGE_COUNT) == null ? 0
                         : doc.getField(IndexFields.PAGE_COUNT).numericValue().intValue(),
                 doc.get(IndexFields.STATUS),

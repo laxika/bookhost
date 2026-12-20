@@ -73,19 +73,30 @@ public final class SearchModels {
     ) {
     }
 
+    /**
+     * @param path         where the book is; for a PDF in an archive {@code D:\x.rar!/folder/book.pdf}
+     * @param archive      for a PDF in an archive: the archive file on disk, otherwise null
+     * @param archiveEntry for a PDF in an archive: its entry path, preceded by the paths of nested archives
+     */
     public record BookInfo(
             String bookId,
             String fileName,
             String title,
             String author,
             String path,
+            String archive,
+            List<String> archiveEntry,
             int pageCount,
             String status,
             String error
     ) {
 
         static BookInfo unknown(String bookId) {
-            return new BookInfo(bookId, null, null, null, null, 0, null, null);
+            return new BookInfo(bookId, null, null, null, null, null, List.of(), 0, null, null);
+        }
+
+        public boolean inArchive() {
+            return archive != null;
         }
     }
 

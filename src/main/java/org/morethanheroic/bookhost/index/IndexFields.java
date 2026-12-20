@@ -15,9 +15,18 @@ public final class IndexFields {
     public static final String TYPE = "type";
     public static final String TYPE_BOOK = "book";
     public static final String TYPE_PAGE = "page";
+    /** One per archive file: records that it was processed, so unchanged archives are not reopened. */
+    public static final String TYPE_ARCHIVE = "archive";
 
     public static final String BOOK_ID = "bookId";
+    /** Display path; for a PDF in an archive: {@code D:\x.rar!/folder/book.pdf}. */
     public static final String PATH = "path";
+    /** The file on disk a book comes from: the PDF itself, or the archive containing it. On all document types. */
+    public static final String SOURCE_FILE = "sourceFile";
+    /** For a PDF in an archive: the entry path, preceded by the paths of nested archives (multi-valued, in order). */
+    public static final String ENTRY = "entry";
+    /** On archive documents: how many PDFs the archive contained. */
+    public static final String PDF_COUNT = "pdfCount";
     public static final String FILE_NAME = "fileName";
     public static final String TITLE = "title";
     public static final String AUTHOR = "author";

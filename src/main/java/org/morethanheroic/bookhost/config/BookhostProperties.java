@@ -13,7 +13,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record BookhostProperties(
         Library library,
         Index index,
-        Indexing indexing
+        Indexing indexing,
+        ArchiveCache archiveCache
 ) {
 
     public BookhostProperties {
@@ -26,6 +27,21 @@ public record BookhostProperties(
         if (indexing == null) {
             indexing = new Indexing(0, true, 200);
         }
+        if (archiveCache == null) {
+            archiveCache = new ArchiveCache(Path.of("data/archive-cache"), 2048);
+        }
+    }
+
+    /**
+     * PDFs inside archives are extracted here when opened from the web page or an MCP link, and reused.
+     *
+     * @param path      cache folder
+     * @param maxSizeMb the least recently opened PDFs are deleted when the cache grows beyond this
+     */
+    public record ArchiveCache(
+            @DefaultValue("data/archive-cache") Path path,
+            @DefaultValue("2048") long maxSizeMb
+    ) {
     }
 
     /**

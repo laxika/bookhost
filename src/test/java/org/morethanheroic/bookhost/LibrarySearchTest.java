@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.morethanheroic.bookhost.config.BookhostProperties;
+import org.morethanheroic.bookhost.index.ArchiveReader;
 import org.morethanheroic.bookhost.index.IndexStatus;
 import org.morethanheroic.bookhost.index.LibraryIndexer;
 import org.morethanheroic.bookhost.index.LuceneIndex;
@@ -62,7 +63,7 @@ class LibrarySearchTest {
 
         index = new LuceneIndex(properties(temp.resolve("index"), library.getParent(), secondLibrary));
         indexer = new LibraryIndexer(properties(temp.resolve("index"), library.getParent(), secondLibrary),
-                index, new PdfTextExtractor());
+                index, new PdfTextExtractor(), new ArchiveReader());
         search = new SearchService(index);
         scanAndWait();
     }
@@ -76,7 +77,7 @@ class LibrarySearchTest {
     @Test
     void indexesAllBooksAndRecordsFailures() {
         IndexStatus status = indexer.status();
-        assertThat(status.filesFound()).isEqualTo(3);
+        assertThat(status.pdfFilesFound()).isEqualTo(3);
         assertThat(status.indexed()).isEqualTo(2);
         assertThat(status.failed()).isEqualTo(1);
         assertThat(status.booksInIndex()).isEqualTo(3);
@@ -191,7 +192,8 @@ class LibrarySearchTest {
         return new BookhostProperties(
                 new BookhostProperties.Library(List.of(folders)),
                 new BookhostProperties.Index(indexPath, 16),
-                new BookhostProperties.Indexing(2, false, 1));
+                new BookhostProperties.Indexing(2, false, 1),
+                null);
     }
 
     /**

@@ -21,6 +21,7 @@ ext {
     luceneVersion = '10.6.1'
     pdfboxVersion = '3.0.8'
     springAiVersion = '2.1.1'
+    sevenZipVersion = '26.06-2.4'
 }
 
 dependencyManagement {
@@ -42,11 +43,26 @@ dependencies {
     implementation "org.apache.lucene:lucene-grouping:${luceneVersion}"
 
     implementation "org.apache.pdfbox:pdfbox:${pdfboxVersion}"
+    // 7-Zip engine (native, bundled for Windows/Linux/macOS): reads RAR4, RAR5, multi-volume RAR, ZIP and 7z.
+    implementation "net.sf.sevenzipjbinding:sevenzipjbinding:${sevenZipVersion}"
+    implementation "net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:${sevenZipVersion}"
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// The 7-Zip engine is a native library: allow it, or Java 25 warns (and future Java versions refuse).
+bootJar {
+    manifest {
+        attributes 'Enable-Native-Access': 'ALL-UNNAMED'
+    }
+}
+
+bootRun {
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
 test {
     useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
 }

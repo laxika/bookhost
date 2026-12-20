@@ -1,6 +1,6 @@
 package org.morethanheroic.bookhost.web;
 
-import java.nio.file.Files;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -34,9 +34,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class SearchController {
 
     private final SearchService searchService;
+    private final PdfFileResolver pdfFiles;
 
-    public SearchController(SearchService searchService) {
+    public SearchController(SearchService searchService, PdfFileResolver pdfFiles) {
         this.searchService = searchService;
+        this.pdfFiles = pdfFiles;
     }
 
     /**
@@ -83,14 +85,15 @@ public class SearchController {
     }
 
     /**
-     * Streams the original PDF. Browsers open it at a page with {@code #page=N} appended to the URL.
+     * Streams the original PDF; a PDF inside an archive is extracted first. Browsers open it at a page with
+     * {@code #page=N} appended to the URL.
      */
     @GetMapping("/books/{bookId}/file")
-    public ResponseEntity<Resource> file(@PathVariable String bookId) {
+    public ResponseEntity<Resource> file(@PathVariable String bookId) throws IOException {
         BookInfo book = book(bookId);
-        Path path = Path.of(book.path());
-        if (!Files.isRegularFile(path)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The PDF is no longer on disk: " + path);
+        Path path = pdfFiles.resolve(book);
+        if (path == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The PDF is no longer on disk: " + book.path());
         }
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)

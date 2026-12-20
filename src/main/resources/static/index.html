@@ -145,10 +145,11 @@ function renderBook(hit) {
   const b = hit.book;
   const name = b.fileName || b.bookId;
   const details = [b.author, b.title && b.title !== name ? b.title : null].filter(Boolean).join(', ');
+  const where = b.archive ? `In ${b.archive.split(/[\\/]/).pop()}${b.archiveEntry.length > 1 ? ' (nested archive)' : ''}. ` : '';
   const shown = hit.pages.length;
   return el('article', { class: 'book' },
     el('h2', {}, el('a', { href: fileUrl(b.bookId), target: '_blank', rel: 'noopener' }, name)),
-    el('p', { class: 'meta' }, `${details ? details + '. ' : ''}${plural(hit.matchingPages, 'matching page')} of ${b.pageCount.toLocaleString()}. `,
+    el('p', { class: 'meta' }, `${details ? details + '. ' : ''}${where}${plural(hit.matchingPages, 'matching page')} of ${b.pageCount.toLocaleString()}. `,
       el('a', { href: fileUrl(b.bookId), target: '_blank', rel: 'noopener' }, 'Open PDF'),
       ' or click a page number to open it at that page.'),
     hit.pages.map(page => renderPage(b.bookId, page)),
@@ -217,7 +218,7 @@ async function refreshStatus() {
   try {
     const s = await (await fetch('/api/index/status')).json();
     const text = s.scanning
-      ? `Indexing: ${s.processed.toLocaleString()} of ${s.toIndex.toLocaleString()} new or changed books`
+      ? `Indexing: ${s.processed.toLocaleString()} of ${s.toIndex.toLocaleString()} new or changed files`
       : `${plural(s.booksInIndex, 'book')}, ${plural(s.pagesInIndex, 'page')} indexed`;
     document.getElementById('status').textContent = text;
     document.getElementById('rescan').hidden = s.scanning;

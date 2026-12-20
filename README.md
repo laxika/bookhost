@@ -1,7 +1,8 @@
 # Bookhost
 
 Full-text search over a personal PDF library. Point it at one or more folders, and it indexes every page of
-every PDF with Apache Lucene. You can then search the whole library from a web page or a JSON API. Results show
+every PDF with Apache Lucene. That includes PDFs in all subfolders, at any depth, and PDFs inside RAR, ZIP and 7z
+archives (also in folders inside archives and in archives inside archives). You can then search the whole library from a web page or a JSON API. Results show
 **which books** contain the text, **which pages**, and **the matching paragraphs**.
 
 ## Why this project exists
@@ -44,13 +45,15 @@ environment variables (`BOOKHOST_LIBRARY_FOLDERS=...`) or with an `application.y
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `bookhost.library.folders` | (none) | Folders scanned recursively for `*.pdf`. Comma separated, or a YAML list. |
+| `bookhost.library.folders` | (none) | Folders scanned for PDFs and archives, including all subfolders at any depth. Comma separated, or a YAML list. |
 | `bookhost.index.path` | `data/index` | Where the Lucene index is stored. |
 | `bookhost.index.ram-buffer-mb` | `256` | Index writer RAM buffer. |
 | `bookhost.indexing.threads` | `0` (= CPU cores) | PDFs parsed in parallel. |
 | `bookhost.indexing.scan-on-startup` | `true` | Scan the library when the app starts. |
 | `bookhost.indexing.commit-every` | `200` | Commit to disk and make new books searchable after this many books. |
 | `bookhost.indexing.rescan-cron` | `-` (off) | Periodic rescan, e.g. `0 0 3 * * *` for every night at 3:00. |
+| `bookhost.archive-cache.path` | `data/archive-cache` | PDFs from archives are extracted here when opened, and reused. |
+| `bookhost.archive-cache.max-size-mb` | `2048` | The least recently opened PDFs are deleted beyond this size. |
 | `bookhost.public-url` | `http://localhost:${server.port}` | Base of the PDF links given to MCP clients. Change it if you use another host name. |
 | `server.port` | `8080` | HTTP port. |
 
@@ -122,13 +125,29 @@ To test the endpoint by hand, use the MCP Inspector: `npx @modelcontextprotocol/
 - **Analysis** is language-neutral: Unicode word splitting, lower-casing and accent folding (`kiraly` matches
   `király`, `cesar` matches `César`). There is no stemming and there are no stop words, so exact words and
   phrases like `"to be or not to be"` work.
-- **Scans are incremental.** Each scan compares files against the index by path, size and modification time:
-  - New and changed books are (re)indexed.
-  - Books whose file was deleted are removed from the index.
-  - Unchanged books are skipped.
-  - PDFs that fail to parse are recorded and not retried until the file changes.
+- **Deep scanning.** Every library folder is walked recursively: all subfolders, at any depth.
+- **Archives.** `.rar` (RAR4 and RAR5), `.zip` and `.7z` files are opened with the 7-Zip engine
+  (`sevenzipjbinding`, which bundles native libraries for Windows, Linux and macOS):
+  - Every PDF in the archive is indexed, whichever folder inside the archive it is in.
+  - Archives inside archives are opened too, up to 3 levels deep (`a.rar` → `inner.zip` → `deep.7z`).
+  - Multi-volume RARs are read through their first volume. Files named `.part2.rar`, `.part3.rar`, ... and
+    `.r00`, `.r01`, ... are not opened separately.
+  - Each archive is unpacked in one pass, which keeps solid RARs fast. Its PDFs are extracted one at a time to
+    temporary files, indexed in parallel and deleted again. The archive itself is never modified.
+  - A book from an archive has a path like `D:\Books\Classics.rar!/Rome/Livy.pdf`. Its `archive` and
+    `archiveEntry` fields tell where it is. `title:` queries also match the archive's name.
+  - When such a PDF is opened from the web page or an MCP link, it is extracted into the archive cache.
+  - Password-protected and corrupt archives are recorded as failed. A PDF in an archive that cannot be extracted
+    is recorded as a failed book.
+- **Scans are incremental.** Change detection works per file on disk, a PDF or an archive, by path, size and
+  modification time:
+  - New and changed files are (re)indexed. When an archive changes, all of its books are reindexed.
+  - Books whose file (or archive) was deleted are removed from the index.
+  - Unchanged files are skipped. An unchanged archive is not even opened.
+  - Files that fail to parse are recorded and not retried until they change.
   - If a configured folder is missing (for example an unplugged drive), its books are **kept** in the index.
-- A book's id is derived from its absolute path. Moving a file means it gets reindexed under a new id.
+- A book's id is derived from its path (for books in archives, the archive path plus the entry path). Moving a
+  file means it gets reindexed under a new id.
 - Scanned PDFs without a text layer are indexed with status `no_text` and cannot be searched (no OCR yet).
 
 ## Query syntax
@@ -198,7 +217,8 @@ Same `q` and `offset`. `limit` defaults to 1000, max 10000. Returns `bookId`, `f
 
 ### `GET /api/books/{bookId}`
 
-Book metadata.
+Book metadata. For a PDF inside an archive, `archive` is the archive file and `archiveEntry` the path inside it,
+preceded by the paths of any nested archives. For other PDFs these are `null` and `[]`.
 
 ### `GET /api/books/{bookId}/pages/{page}`
 
@@ -207,11 +227,13 @@ return an empty string.
 
 ### `GET /api/books/{bookId}/file`
 
-The original PDF, served inline. Append `#page=N` in a browser to open it at a page.
+The original PDF, served inline (a PDF inside an archive is extracted first). Append `#page=N` in a browser to
+open it at a page.
 
 ### `GET /api/books/problems?status=failed|no_text`
 
-Books that failed to parse (with their error), or that have no text layer (scans that need OCR).
+Books that failed to parse (with their error), or that have no text layer (scans that need OCR). With
+`status=failed`, archives that could not be opened are listed too.
 
 ### Index management
 
@@ -229,6 +251,7 @@ src/main/java/org/morethanheroic/bookhost/
   index/
     LuceneIndex.java                  IndexWriter + SearcherManager (near-real-time search)
     LibraryIndexer.java               folder scan, incremental diff, parallel indexing, status
+    ArchiveReader.java                PDFs out of RAR/ZIP/7z (7-Zip engine), nested archives, volumes
     PdfTextExtractor.java             PDFBox page-by-page extraction, paragraph/hyphen handling
     BookAnalyzer.java                 tokenizer + lowercase + accent folding
     IndexFields.java                  index schema
@@ -236,13 +259,17 @@ src/main/java/org/morethanheroic/bookhost/
     SearchService.java                query parsing, grouping by book, highlighting, page lookup
     ParagraphPassageFormatter.java    paragraph snippets with highlight ranges
     SearchModels.java                 JSON response records
-  web/                                REST controllers
+  web/                                REST controllers, PdfFileResolver (serves PDFs, archive cache)
 src/main/resources/static/index.html  search UI
 src/test/java/.../LibrarySearchTest   indexing and search on generated PDFs
+src/test/java/.../ArchiveIndexingTest deep folders, RAR5/ZIP, nested archives, serving, rescans
+src/test/java/.../TestFiles           builds test PDFs, ZIPs, and RAR5 archives (store mode, per the RAR5 spec)
 src/test/java/.../McpServerTest       boots the app: MCP protocol, REST, PDF download, web page
 ```
 
-Tech: Spring Boot 4.2, Java 25, Lucene 10.6, PDFBox 3.0, Spring AI 2.1 (MCP server). Run the tests with `.\gradlew.bat test`.
+Tech: Spring Boot 4.2, Java 25, Lucene 10.6, PDFBox 3.0, Spring AI 2.1 (MCP server), sevenzipjbinding 26.06
+(7-Zip engine). The executable jar enables native access for 7-Zip (`Enable-Native-Access` manifest attribute).
+If you run the classes another way, pass `--enable-native-access=ALL-UNNAMED` to the JVM. Run the tests with `.\gradlew.bat test`.
 
 ## Known limitations
 
@@ -251,6 +278,9 @@ Tech: Spring Boot 4.2, Java 25, Lucene 10.6, PDFBox 3.0, Spring AI 2.1 (MCP serv
 - Paragraph detection depends on the PDF's layout. Some PDFs yield one paragraph per line, others whole-page
   blocks. Very long blocks are cut to `maxSnippetChars` around the match.
 - A single pathological PDF can occupy an indexing thread for a long time. There is no per-file timeout.
+- Archives are only processed when they are directly in the library folders, or nested inside other archives up
+  to 3 levels. Multi-volume RARs are supported by the engine, but the tests do not cover them because no RAR tool
+  was available to create test sets. Multi-volume sets nested inside another archive are not supported.
 - There is no authentication, on the web page, the API or `/mcp`. Run it on a trusted machine or network: anyone
   who can reach it can search and download the PDFs.
 
