@@ -159,12 +159,13 @@ public class LibraryMcpTools {
     @McpTool(name = "library_status", annotations = @McpTool.McpAnnotations(readOnlyHint = true, idempotentHint = true),
             description = """
                     Size of the library (books and pages indexed) and whether indexing is still running. While \
-                    indexing runs, searches only cover the books indexed so far.""")
+                    indexing runs, searches only cover the books indexed so far. lastScanError is set when the \
+                    last scan stopped with an error, so the index may be incomplete.""")
     public StatusResult libraryStatus() {
         IndexStatus status = indexer.status();
         return new StatusResult(status.booksInIndex(), status.pagesInIndex(), status.scanning(),
                 status.scanning() ? status.processed() + " of " + status.toIndex() + " new or changed files processed" : null,
-                status.libraryFolders());
+                status.lastError(), status.libraryFolders());
     }
 
     private List<PageResult> toPages(String bookId, List<PageHit> pages) {
@@ -245,6 +246,6 @@ public class LibraryMcpTools {
     }
 
     public record StatusResult(long booksInIndex, long pagesInIndex, boolean indexingRunning, String indexingProgress,
-                               List<String> libraryFolders) {
+                               String lastScanError, List<String> libraryFolders) {
     }
 }

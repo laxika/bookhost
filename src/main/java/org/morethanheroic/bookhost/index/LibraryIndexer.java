@@ -64,6 +64,10 @@ import org.springframework.stereotype.Service;
  * modification time) are (re)indexed, sources that disappeared are removed with all their books, and unchanged
  * sources are skipped without being opened. Failures are remembered, so they are not retried until the file
  * changes.
+ * <p>
+ * If Lucene closes the index writer during a scan (disk full, out of memory), the scan stops at once instead of
+ * failing every remaining book, and reports why. The next scan reopens the index at its last commit, so once the
+ * cause is fixed a rescan continues where the last commit left off.
  */
 @Service
 public class LibraryIndexer {
@@ -82,6 +86,8 @@ public class LibraryIndexer {
             Thread.ofPlatform().name("library-scan").daemon(true).factory());
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    /** Set when the scan has to stop because the index can no longer be written. */
+    private final AtomicReference<String> abortReason = new AtomicReference<>();
     private final AtomicReference<ScanState> state = new AtomicReference<>(ScanState.idle());
     private final List<IndexStatus.Failure> recentFailures = new ArrayList<>();
 
@@ -122,6 +128,7 @@ public class LibraryIndexer {
             return false;
         }
         cancelRequested.set(false);
+        abortReason.set(null);
         coordinator.submit(() -> {
             try {
                 runScan();
@@ -140,6 +147,30 @@ public class LibraryIndexer {
         if (running.get()) {
             cancelRequested.set(true);
         }
+    }
+
+    private boolean stopRequested() {
+        return cancelRequested.get() || abortReason.get() != null;
+    }
+
+    /**
+     * Stops the scan if Lucene has closed the index writer: every further write would fail, and the archives
+     * could never be marked as done, so carrying on would only redo the same work on every scan.
+     *
+     * @return true if the writer is closed
+     */
+    private boolean stopIfWriterClosed() {
+        Throwable failure = index.writerFailure();
+        if (failure == null) {
+            return false;
+        }
+        String reason = "The index could not be written and was closed (" + truncate(failure.toString())
+                + "). Indexing stopped. Fix the cause (e.g. free disk space), then rescan: the index is reopened "
+                + "at its last commit.";
+        if (abortReason.compareAndSet(null, reason)) {
+            log.error("The index writer was closed; stopping the scan", failure);
+        }
+        return true;
     }
 
     public IndexStatus status() {
@@ -183,6 +214,9 @@ public class LibraryIndexer {
         synchronized (recentFailures) {
             recentFailures.clear();
         }
+        if (index.reopenIfClosed()) {
+            log.info("Reopened the index, which had been closed by an earlier error");
+        }
 
         List<Path> missingRoots = new ArrayList<>();
         Map<String, SourceFile> found = findSources(missingRoots, counters);
@@ -224,6 +258,14 @@ public class LibraryIndexer {
         state.updateAndGet(s -> s.withPhase("indexing"));
         indexAll(toIndex, counters);
 
+        String aborted = abortReason.get();
+        if (aborted != null) {
+            // Nothing can be committed: the books written since the last commit are lost and are redone next scan.
+            log.error("Library scan stopped after {}: {}", Duration.between(started, Instant.now()), aborted);
+            state.updateAndGet(s -> s.withError(aborted));
+            return;
+        }
+
         state.updateAndGet(s -> s.withPhase("committing"));
         index.commitAndRefresh();
 
@@ -259,7 +301,7 @@ public class LibraryIndexer {
             for (SourceFile source : sources) {
                 ExecutorService target = source.archive ? archiveWorkers : pdfWorkers;
                 target.submit(() -> {
-                    if (cancelRequested.get()) {
+                    if (stopRequested()) {
                         return;
                     }
                     try {
@@ -270,8 +312,10 @@ public class LibraryIndexer {
                             progress.bookDone();
                         }
                     } catch (Throwable t) {
-                        log.error("Unexpected error while indexing {}", source.path, t);
-                        recordFailure(source.path.toString(), t.toString());
+                        if (!stopIfWriterClosed()) {
+                            log.error("Unexpected error while indexing {}", source.path, t);
+                            recordFailure(source.path.toString(), t.toString());
+                        }
                     }
                     counters.processed.incrementAndGet();
                 });
@@ -292,8 +336,8 @@ public class LibraryIndexer {
             archiveReader.forEachPdf(archive.path, new ArchiveReader.PdfVisitor() {
                 @Override
                 public boolean visit(List<String> entryChain, Path pdf) throws IOException {
-                    if (cancelRequested.get()) {
-                        throw new IOException("Scan cancelled");
+                    if (stopRequested()) {
+                        throw new IOException("Scan stopped");
                     }
                     pdfCount.incrementAndGet();
                     try {
@@ -331,10 +375,12 @@ public class LibraryIndexer {
             try {
                 book.get();
             } catch (ExecutionException e) {
-                log.error("Failed to index a book from {}", archive.path, e.getCause());
+                if (!stopIfWriterClosed()) {
+                    log.error("Failed to index a book from {}", archive.path, e.getCause());
+                }
             }
         }
-        if (cancelRequested.get()) {
+        if (stopRequested()) {
             // No archive document: the archive counts as unprocessed and is redone (from scratch) next scan.
             return;
         }
@@ -381,8 +427,10 @@ public class LibraryIndexer {
             index.writer().deleteDocuments(new Term(IndexFields.BOOK_ID, source.bookId));
             index.writer().addDocuments(documents);
         } catch (IOException | RuntimeException e) {
-            log.error("Failed to write {} to the index", source.displayPath, e);
-            counters.failed.incrementAndGet();
+            if (!stopIfWriterClosed()) {
+                log.error("Failed to write {} to the index", source.displayPath, e);
+                counters.failed.incrementAndGet();
+            }
             return;
         }
 
@@ -476,7 +524,7 @@ public class LibraryIndexer {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (cancelRequested.get()) {
+                    if (stopRequested()) {
                         return FileVisitResult.TERMINATE;
                     }
                     if (!attrs.isRegularFile()) {
@@ -671,7 +719,14 @@ public class LibraryIndexer {
         void bookDone() {
             int done = books.incrementAndGet();
             if (done % commitEvery == 0) {
-                index.commitAndRefresh();
+                try {
+                    index.commitAndRefresh();
+                } catch (RuntimeException e) {
+                    if (stopIfWriterClosed()) {
+                        return;
+                    }
+                    throw e;
+                }
                 double seconds = Math.max(1, Duration.between(started, Instant.now()).toSeconds());
                 log.info("Indexed {} books ({} books/s), {}/{} files done", done,
                         String.format(Locale.ROOT, "%.1f", done / seconds),
